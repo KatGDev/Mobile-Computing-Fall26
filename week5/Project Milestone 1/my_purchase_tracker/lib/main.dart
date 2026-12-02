@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_ai/firebase_ai.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -325,6 +326,15 @@ class PurchaseList extends StatefulWidget {
 
 class _PurchaseListState extends State<PurchaseList> {
   bool _isManagingItems = false;
+  final _recommendationModel = FirebaseAI.googleAI().generativeModel(
+    model: 'gemini-3.5-flash-lite',
+    systemInstruction: Content.system(
+      'Help the user decide what to buy next based on their purchase tracker. '
+      'Recommend one practical item that complements the list, do not repeat '
+      'an item already listed, and keep the answer brief. If there is not '
+      'enough context, say so instead of guessing.',
+    ),
+  );
 
   void _createItem(BuildContext context) {
     Navigator.of(context).push<void>(
@@ -436,22 +446,35 @@ class _PurchaseListState extends State<PurchaseList> {
                     ),
             ),
             const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.bottomRight,
-              child: SizedBox(
-                width: 60,
-                height: 60,
-                child: ElevatedButton(
-                  onPressed: () => _createItem(context),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.blue,
-                    foregroundColor: Colors.white,
-                    padding: EdgeInsets.zero,
-                    fixedSize: const Size(60, 60),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (context) => _RecommendationDialog(
+                      items: items,
+                      model: _recommendationModel,
+                    ),
                   ),
-                  child: const Icon(Icons.add),
+                  icon: const Icon(Icons.lightbulb_outline, size: 18),
+                  label: const Text('Recommend'),
                 ),
-              ),
+                SizedBox(
+                  width: 60,
+                  height: 60,
+                  child: ElevatedButton(
+                    onPressed: () => _createItem(context),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.blue,
+                      foregroundColor: Colors.white,
+                      padding: EdgeInsets.zero,
+                      fixedSize: const Size(60, 60),
+                    ),
+                    child: const Icon(Icons.add),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -484,6 +507,84 @@ class _PurchaseListState extends State<PurchaseList> {
               child: const Icon(Icons.drag_handle),
             )
           : null,
+    );
+  }
+}
+
+class _RecommendationDialog extends StatefulWidget {
+  const _RecommendationDialog({required this.items, required this.model});
+
+  final List<Purchase> items;
+  final GenerativeModel model;
+
+  @override
+  State<_RecommendationDialog> createState() => _RecommendationDialogState();
+}
+
+class _RecommendationDialogState extends State<_RecommendationDialog> {
+  String? _recommendation;
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.items.isNotEmpty) _loadRecommendation();
+  }
+
+  Future<void> _loadRecommendation() async {
+    final list = widget.items
+        .map(
+          (item) => '- ${item.description}: ${item.price.toStringAsFixed(2)}',
+        )
+        .join('\n');
+    try {
+      final response = await widget.model.generateContent([
+        Content.text('Recommend what to buy next based on this list:\n$list'),
+      ]);
+      if (!mounted) return;
+      setState(
+        () => _recommendation = response.text ?? 'No recommendation received.',
+      );
+    } catch (error) {
+      debugPrint('Purchase recommendation failed: $error');
+      if (!mounted) return;
+      setState(
+        () => _errorMessage = 'Could not get a recommendation. Try again.',
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('What to buy next'),
+      content: widget.items.isEmpty
+          ? const Text('Add a few purchases first to get a recommendation.')
+          : _recommendation != null
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'AI-generated, may contain mistakes.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                const SizedBox(height: 8),
+                Text(_recommendation!),
+              ],
+            )
+          : _errorMessage != null
+          ? Text(_errorMessage!)
+          : const SizedBox(
+              height: 48,
+              child: Center(child: CircularProgressIndicator()),
+            ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
     );
   }
 }
